@@ -37,7 +37,13 @@ type startOptions struct {
 	remote   bool
 	title    string
 	in       string // "auto", "wt", "tmux" or "terminal"
+	resume   string // a session id to reopen instead of starting a new one
 }
+
+// resumeID is the shape of a session id once its source prefix is off. It
+// can arrive from across the network (pidash), so nothing else gets near a
+// command line: no spaces, no leading "-".
+var resumeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 // startPlan is what will run, worked out before anything is touched so that
 // it can be asserted.
@@ -66,6 +72,7 @@ func RunStart(argv []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.remote, "remote-control", false, "Claude Code only: turn on Remote Control, so claude.ai and the app can reach it")
 	fs.StringVar(&o.title, "title", "", "a name for the session (default: the folder and the time)")
 	fs.StringVar(&o.in, "in", "auto", "where it opens: auto | wt | tmux | terminal")
+	fs.StringVar(&o.resume, "resume", "", "reopen this session (its id as verbose shows it; the agent comes from the id) in -dir")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: verbose start [flags] [prompt]")
 		fmt.Fprintln(stderr, "Starts an agent in a window of its own and returns.")
@@ -112,7 +119,11 @@ func RunStart(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "verbose start: "+err.Error())
 		return 1
 	}
-	fmt.Fprintf(stdout, "started %s in %s%s\n", o.agent, p.cwd, where)
+	verb := "started"
+	if o.resume != "" {
+		verb = "resumed"
+	}
+	fmt.Fprintf(stdout, "%s %s in %s%s\n", verb, p.cli, p.cwd, where)
 	return 0
 }
 
@@ -196,6 +207,10 @@ func planStart(o startOptions, goos string, now time.Time) (startPlan, error) {
 		return startPlan{}, fmt.Errorf("unknown -in %q: auto, wt, tmux or terminal", o.in)
 	}
 
+	if o.resume != "" {
+		return planResume(o, p, now)
+	}
+
 	if o.worktree {
 		root := gitRoot(dir)
 		if root == "" {
@@ -213,6 +228,36 @@ func planStart(o startOptions, goos string, now time.Time) (startPlan, error) {
 	// An orchestrator's brief path is filled in once the brief is written;
 	// planning stays free of writes so it can be tested.
 	p.cli, p.args = startCommand(o, "", p.tree, p.name)
+	return p, nil
+}
+
+// planResume is planStart for -resume: the session's own CLI, with its own
+// spelling of resume (resumeArgs, which the c key uses too), in its folder.
+// It carries on what the session was, so nothing that would change that —
+// a worktree, orchestrator mode, a new prompt — goes with it.
+func planResume(o startOptions, p startPlan, now time.Time) (startPlan, error) {
+	cli, args := resumeArgs(o.resume)
+	if !resumeID.MatchString(args[len(args)-1]) {
+		return startPlan{}, fmt.Errorf("%q is not a session id", o.resume)
+	}
+	switch {
+	case o.worktree:
+		return startPlan{}, errors.New("a resumed session carries on where it was, not in a new worktree")
+	case o.mode != "agent":
+		return startPlan{}, errors.New("a resumed session keeps the mode it had")
+	case o.prompt != "":
+		return startPlan{}, errors.New("a resumed session opens where it left off, with no new prompt")
+	case o.remote && cli != "claude":
+		return startPlan{}, errors.New("only Claude Code has Remote Control")
+	// A second copy would write to the same conversation as the first.
+	case cli == "claude" && sessionOpen(o.resume):
+		return startPlan{}, errors.New("that session is already open on this machine")
+	}
+	p.name = startName(o.title, filepath.Base(p.cwd), "", now)
+	p.cli, p.args = cli, args
+	if o.remote {
+		p.args = append([]string{"--remote-control", p.name}, args...)
+	}
 	return p, nil
 }
 
