@@ -754,6 +754,16 @@ shared with `c`, so a change to where "beside" is changes both.
   only way to see a CLI that exited at once.
 - A child of a trusted folder is trusted (verified on 2.1.316: a new empty
   folder in a trusted repo opened with no trust question).
+- **`-resume` must refuse a session that is still open.** Claude Code does
+  not: resuming one already running in another terminal opened a second copy
+  of the same conversation (verified on mint-vm, 2.1.332), and the copy wrote
+  its end-of-session usage record into the shared transcript when it closed.
+  `sessionOpen` reads `~/.claude/sessions/<pid>.json` and checks the process,
+  the way pidash does. Other CLIs keep no such record, so for them it is the
+  caller's job (pidash only offers Resume on a card that is not open).
+- The resume id is checked against `resumeID` after its prefix comes off: it
+  can come from across the network, and `--resume --dangerously-...` is an
+  id-shaped hole otherwise.
 
 ## Testing
 

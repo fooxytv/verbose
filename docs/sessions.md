@@ -119,7 +119,17 @@ of its own (pidash's reporter uses it to start agents from orchestrator.home):
 verbose start -dir ~/src/app "fix the login bug"
 verbose start -dir ~/src/app -worktree -agent codex "try the new parser"
 verbose start -dir ~/src/app -remote-control -title login-fix "fix the login bug"
+verbose start -dir ~/src/app -resume 0b9c6a1e-5d2f-4c8a-9e3b-7f1a2b3c4d5e
 ```
+
+- `-resume <id>` reopens a session where it left off instead of starting one,
+  with its own CLI's spelling (`claude --resume`, `codex resume`,
+  `pi --session`, ...): the id as verbose shows it says which agent, so
+  `-agent` is ignored. It goes with `-dir`, `-title`, `-remote-control` and
+  `-in`; not with a worktree, orchestrator mode or a prompt, which would make
+  it something other than what it was. **A Claude Code session that is open
+  in a running process is refused**: a second copy would write to the same
+  conversation.
 
 - `-agent`, `-mode`, `-worktree` and `-worktree-name` are the panel's fields.
   The folder must already exist; `verbose start` never creates one.
