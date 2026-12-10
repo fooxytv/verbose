@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ func Run(args []string, in io.Reader, out, errOut io.Writer, infos []session.Ses
 	fs.SetOutput(errOut)
 	fs.Usage = func() {
 		fmt.Fprintln(errOut, "usage: verbose relink [-y] [old-folder]")
+		fmt.Fprintln(errOut, "       verbose relink -from <old-folder> [-to <new-folder>]")
 		fmt.Fprintln(errOut, "       verbose relink -list")
 		fmt.Fprintln(errOut, "       verbose relink -remove <old-folder>")
 		fmt.Fprintln(errOut)
@@ -31,11 +33,17 @@ func Run(args []string, in io.Reader, out, errOut io.Writer, infos []session.Ses
 		fmt.Fprintln(errOut, "folders sessions ran in that no longer exist, best match first, and links")
 		fmt.Fprintln(errOut, "the one you pick to here. old-folder may be a name or a full path.")
 		fmt.Fprintln(errOut)
+		fmt.Fprintln(errOut, "-from links a full path the list does not offer: a name a folder only had")
+		fmt.Fprintln(errOut, "part-way through a session, or a parent of many folders, such as a renamed")
+		fmt.Fprintln(errOut, "home directory. -to is the new location when that is not here.")
+		fmt.Fprintln(errOut)
 		fs.PrintDefaults()
 	}
 	list := fs.Bool("list", false, "show the folders already relinked")
 	remove := fs.String("remove", "", "drop the link for this old folder")
 	yes := fs.Bool("y", false, "take the best match without asking")
+	from := fs.String("from", "", "link this old `path`, whether or not it is in the list")
+	to := fs.String("to", "", "with -from: the new `folder`, when it is not this one")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -70,6 +78,10 @@ func Run(args []string, in io.Reader, out, errOut io.Writer, infos []session.Ses
 		return 0
 	}
 
+	if *from != "" || *to != "" {
+		return linkExplicit(*from, *to, fs.Arg(0), links, infos, here, out, errOut)
+	}
+
 	cands := session.MissingFolders(infos, here)
 	if len(cands) == 0 {
 		fmt.Fprintln(out, "Every session's folder still exists; there is nothing to relink.")
@@ -95,6 +107,86 @@ func Run(args []string, in io.Reader, out, errOut io.Writer, infos []session.Ses
 	fmt.Fprintf(out, "Linked %s → %s\n", pick.Path, here)
 	fmt.Fprintf(out, "%s now open here. Restart verbose if it is already running.\n", plural(pick.Sessions, "session"))
 	return 0
+}
+
+// linkExplicit is -from and -to: a link the caller spells out, for the folders
+// the list cannot offer. The list is built from the folder each session ENDED
+// in, so a name a folder only had part-way through a session never appears in
+// it, and a parent of many folders — a renamed home directory — appears only if
+// something happened to run in the parent itself.
+func linkExplicit(from, to, extra string, links session.Relinks, infos []session.SessionInfo, here string, out, errOut io.Writer) int {
+	switch {
+	case from == "":
+		fmt.Fprintln(errOut, "-to needs -from: the old folder it replaces.")
+		return 2
+	case extra != "":
+		fmt.Fprintf(errOut, "-from already names the old folder; %q is one too many.\n", extra)
+		return 2
+	case !filepath.IsAbs(from):
+		// The old folder is gone, so there is nothing to resolve a relative
+		// name against, and guessing "under here" links a path that never was.
+		fmt.Fprintf(errOut, "-from needs the old folder's full path, and %q is not one.\n", from)
+		return 1
+	}
+	from = filepath.Clean(from)
+	if _, err := os.Stat(from); err == nil {
+		fmt.Fprintf(errOut, "%s still exists, so the sessions that ran there are not lost. Nothing changed.\n", from)
+		return 1
+	}
+
+	if to == "" {
+		to = here
+	} else if !filepath.IsAbs(to) {
+		to = filepath.Join(here, to)
+	}
+	to = filepath.Clean(to)
+	if fi, err := os.Stat(to); err != nil || !fi.IsDir() {
+		fmt.Fprintf(errOut, "%s is not a folder, so nothing can be relinked to it.\n", to)
+		return 1
+	}
+
+	if err := links.Add(from, to).Save(); err != nil {
+		fmt.Fprintf(errOut, "Error saving relinks: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(out, "Linked %s → %s\n", from, to)
+	if n := mentioning(infos, session.Relinks{{From: from, To: to}}); n > 0 {
+		fmt.Fprintf(out, "%s now %s there. Restart verbose if it is already running.\n", plural(n, "session"), pointVerb(n))
+	} else {
+		// The link is kept — sessions not read yet may need it — but claiming
+		// it repaired something would be a guess.
+		fmt.Fprintln(out, "No session's folder or files are under it, so nothing changes yet.")
+	}
+	return 0
+}
+
+// mentioning counts the sessions a link reaches: those that ran in the old
+// folder or touched a file in it. The link itself decides, so the count cannot
+// disagree with what the store will rewrite.
+func mentioning(infos []session.SessionInfo, link session.Relinks) int {
+	n := 0
+	for _, info := range infos {
+		hit := link.Path(info.CWD) != info.CWD
+		for _, list := range [][]string{info.FilesRead, info.FilesWritten, info.FilesCreated} {
+			for _, p := range list {
+				if hit {
+					break
+				}
+				hit = link.Path(p) != p
+			}
+		}
+		if hit {
+			n++
+		}
+	}
+	return n
+}
+
+func pointVerb(n int) string {
+	if n == 1 {
+		return "points"
+	}
+	return "point"
 }
 
 // choose asks which folder to link, or confirms the only one.

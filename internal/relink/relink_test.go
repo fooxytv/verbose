@@ -140,3 +140,82 @@ func TestRelinkByNameListAndRemove(t *testing.T) {
 		t.Error("removing a link that is not there should fail")
 	}
 }
+
+// -from links a folder no session ended in: the real case was a folder renamed
+// twice during one session, whose transcript still names the middle spelling
+// on every file it touched then. The picker only offers a session's last
+// folder, so that name could never be chosen.
+func TestRelinkFromLinksAFolderThePickerNeverOffers(t *testing.T) {
+	here, renamed, _, _ := fixture(t)
+	middle := filepath.Join(filepath.Dir(here), "middle-name")
+	infos := []session.SessionInfo{
+		{CWD: here, FilesWritten: []string{filepath.Join(middle, "main.go")}},
+		{CWD: renamed},
+	}
+	code, out, errOut := run(t, infos, here, "", "-from", middle)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	l := links(t)
+	if len(l) != 1 || l[0].From != middle || l[0].To != here {
+		t.Fatalf("links = %+v, want %s → %s", l, middle, here)
+	}
+	if !strings.Contains(out, "1 session ") {
+		t.Errorf("should say how many sessions the link reaches:\n%s", out)
+	}
+}
+
+// -to names the new folder, so a link can be made from anywhere — a whole
+// home directory renamed is not a folder anyone wants to cd into first.
+func TestRelinkFromToAnotherFolder(t *testing.T) {
+	here, renamed, _, infos := fixture(t)
+	elsewhere := filepath.Join(filepath.Dir(here), "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := run(t, infos, here, "", "-from", renamed, "-to", elsewhere); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if l := links(t); len(l) != 1 || l[0].From != renamed || l[0].To != elsewhere {
+		t.Errorf("links = %+v, want %s → %s", l, renamed, elsewhere)
+	}
+}
+
+// A link nothing uses is still made, but must not claim it fixed anything.
+func TestRelinkFromSaysWhenNoSessionUsesIt(t *testing.T) {
+	here, _, _, infos := fixture(t)
+	unused := filepath.Join(filepath.Dir(here), "never-ran-here")
+	code, out, errOut := run(t, infos, here, "", "-from", unused)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "No session") {
+		t.Errorf("should say no session mentions it:\n%s", out)
+	}
+	if l := links(t); len(l) != 1 {
+		t.Errorf("links = %+v, want the one link", l)
+	}
+}
+
+func TestRelinkFromRefusals(t *testing.T) {
+	here, renamed, _, infos := fixture(t)
+	gone := filepath.Join(filepath.Dir(here), "not-there")
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"a relative old folder", []string{"-from", "old-name"}},
+		{"an old folder that still exists", []string{"-from", here, "-to", here}},
+		{"a new folder that does not exist", []string{"-from", renamed, "-to", gone}},
+		{"-to without -from", []string{"-to", here}},
+		{"-from with a name as well", []string{"-from", renamed, "old-name"}},
+	}
+	for _, c := range cases {
+		if code, _, errOut := run(t, infos, here, "", c.args...); code == 0 || errOut == "" {
+			t.Errorf("%s should be refused with a reason: exit %d, %q", c.name, code, errOut)
+		}
+	}
+	if l := links(t); len(l) != 0 {
+		t.Errorf("refused runs wrote %+v", l)
+	}
+}

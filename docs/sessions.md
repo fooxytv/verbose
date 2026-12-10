@@ -184,6 +184,23 @@ verbose relink -list           # what has been relinked
 verbose relink -remove <old>   # undo one
 ```
 
+The list is made from the folder each session *ended* in, so two renames never
+appear in it: a name a folder only had part-way through a session, and a parent
+of many folders. Name those in full with `-from`:
+
+```bash
+# a folder renamed twice during one session: link the middle name as well
+cd ~/work/new-name && verbose relink -from ~/work/middle-name
+
+# a renamed home directory: one link covers every folder under it
+verbose relink -from /Users/old-me -to /Users/me
+```
+
+`-to` is the new location when that is not the current folder. A link for a
+folder wins over one for its parent, so a project that also moved keeps its own
+link. `-from` refuses a folder that still exists, because its sessions are not
+lost.
+
 The transcripts are not changed. The link is kept in
 `~/.config/verbose/relinks.json` and applied as verbose reads each session, so
 continuing, the tree, diffs and `e` all use the new location. Restart verbose
