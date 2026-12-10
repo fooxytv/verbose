@@ -222,6 +222,15 @@ ones that bite.
   `C:\work\app-old`; `replacePathPrefix` checks the next character cannot
   continue a name. Windows also needs the forward-slash spelling a shell
   command uses, and case-insensitive matching.
+- **The picker only knows where a session ENDED.** `MissingFolders` reads
+  `info.CWD`, the last one, so a name a folder had part-way through a session
+  is never offered — one real transcript carries 146 lines under a middle
+  spelling — and a renamed home directory is offered only if something ran in
+  `~` itself. `-from`/`-to` is the explicit link for both; one link for the old
+  home repaired 102 of 117 broken sessions, because the longest `From` wins and
+  a project that also moved keeps its own.
+- **`-from` refuses a folder that still exists.** A link rewrites every path
+  under it, including those of sessions that are exactly where they say.
 - **Enter is only a default with evidence**: at least half the files the
   sessions touched must exist here. Run from the wrong folder, one shared
   README made an unrelated folder the default at 1 of 9.
