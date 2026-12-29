@@ -106,7 +106,8 @@ list as soon as it writes its first line.
 **Where "beside" is**: a tmux split inside tmux; a new tab in the same window
 in Windows Terminal; a new tab in iTerm2; a new window in Terminal.app.
 Anywhere else verbose hands its own terminal to the CLI and comes back when it
-exits. Windows Terminal re-reads the command line it is given, so verbose
+exits. That includes the terminal inside PyCharm or VS Code, even when the
+editor was started from iTerm2 and still carries its environment. Windows Terminal re-reads the command line it is given, so verbose
 escapes `;` (which would start a second wt command) and quotes (which it would
 drop) for it, and resolves npm shims such as `codex.cmd` to their full path.
 

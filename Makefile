@@ -1,4 +1,4 @@
-VERSION ?= 0.38.0
+VERSION ?= 0.38.1
 BINARY  := verbose
 DEST    := $(HOME)/go/bin/$(BINARY)
 LDFLAGS := -X main.version=$(VERSION)
