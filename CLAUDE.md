@@ -728,6 +728,12 @@ directly instead.
 `internal/ui/launch.go` is the panel; `launchInTerminal` in `resume.go` is
 shared with `c`, so a change to where "beside" is changes both.
 
+- **`ITERM_SESSION_ID` being set does not mean this is iTerm2.** Environment
+  is inherited: PyCharm started with `pycharm .` from an iTerm2 shell passes
+  the variable, and `TERM_PROGRAM=iTerm.app` with it, to its own terminal, and
+  `c` there opened a tab in an iTerm2 window nobody was looking at. `inITerm`
+  also wants `TERMINAL_EMULATOR` not to say JetBrains and `TERM_PROGRAM` not to
+  name something else. An embedded terminal runs the CLI in place.
 - **wt re-parses its command line and joins it back WITHOUT re-escaping.**
   Verified by launching a real tab and reading back the argv it received: a
   bare `;` starts another wt command (escape `\;`), quotes vanish

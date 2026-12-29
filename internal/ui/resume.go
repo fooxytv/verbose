@@ -13,7 +13,8 @@ import (
 
 // launchInTerminal opens a CLI command in the best available terminal.
 // Detection priority: tmux (split pane) > Windows Terminal (new tab) > iTerm2
-// (new tab) > Terminal.app > in-place.
+// (new tab) > Terminal.app > in-place. A terminal embedded in an editor is
+// in-place: there is no tab of it that verbose can open.
 func launchInTerminal(cli string, args []string, cwd string) tea.Cmd {
 	if os.Getenv("TMUX") != "" {
 		return launchInTmux(cli, args, cwd)
@@ -23,13 +24,32 @@ func launchInTerminal(cli string, args []string, cwd string) tea.Cmd {
 			return launchInWindowsTerminal(wt, cli, args, cwd)
 		}
 	}
-	if os.Getenv("ITERM_SESSION_ID") != "" {
+	if inITerm(os.Getenv) {
 		return launchInITermTab(cli, args, cwd)
 	}
 	if os.Getenv("TERM_PROGRAM") == "Apple_Terminal" {
 		return launchInTerminalApp(cli, args, cwd)
 	}
 	return launchInPlace(cli, args, cwd)
+}
+
+// inITerm reports whether verbose is running in an iTerm2 tab, which is a
+// narrower thing than ITERM_SESSION_ID being set. Environment is inherited, so
+// an application STARTED from an iTerm2 shell (`pycharm .`, `code .`) carries
+// the variable into every terminal it embeds, and `c` there opened a tab in an
+// iTerm2 window the reader was not looking at. An embedded terminal says what
+// it is: JetBrains sets TERMINAL_EMULATOR, and the rest replace TERM_PROGRAM,
+// which a JetBrains terminal leaves as it inherited it.
+func inITerm(getenv func(string) string) bool {
+	if getenv("ITERM_SESSION_ID") == "" {
+		return false
+	}
+	if strings.HasPrefix(getenv("TERMINAL_EMULATOR"), "JetBrains") {
+		return false
+	}
+	// Unset is still iTerm2: sudo and ssh strip TERM_PROGRAM and keep less.
+	prog := getenv("TERM_PROGRAM")
+	return prog == "" || prog == "iTerm.app"
 }
 
 // resumeSessionCmd returns a tea.Cmd that resumes a session. Every CLI spells
