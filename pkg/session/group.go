@@ -1,6 +1,9 @@
 package session
 
-import "sort"
+import (
+	"sort"
+	"time"
+)
 
 // Grouping a session list so a subagent sits under the parent that spawned it.
 //
@@ -140,4 +143,101 @@ func RunGroup(infos []SessionInfo, id string) []SessionInfo {
 		})
 	}
 	return group
+}
+
+// Folding a grouped list so a session's agents sit behind its row.
+//
+// Grouping alone stopped working at scale: one session that ran 186 agents was
+// four screens of rows, with the parent that explained them scrolled away and
+// a header counting 218 "sessions" on a machine that had eleven.
+
+// RunSummary is what a parent row needs to know about the run it heads.
+//
+// The totals are the parent's and its agents' together. A collapsed row stands
+// for the whole run, and the agents can cost more than the session that
+// spawned them, so showing the parent's own figures would hide most of it.
+type RunSummary struct {
+	Agents       int       // subagents grouped under this parent
+	Collapsed    bool      // their rows are not in ListView.Rows
+	Tokens       int       // parent + agents
+	CostUSD      float64   // parent + agents
+	ToolCalls    int       // parent + agents
+	Edits        int       // parent + agents: files written plus files created, each
+	LinesAdded   int       // parent + agents
+	LinesRemoved int       // parent + agents
+	LastUpdate   time.Time // newest of the parent and its agents
+}
+
+// ListView is a session list ready to draw.
+type ListView struct {
+	Rows     []SessionInfo         // visible rows, each carrying its own numbers
+	Runs     map[string]RunSummary // by parent id; only parents that have agents
+	Sessions int                   // rows that are not a nested agent, before folding
+	Agents   int                   // nested agents, before folding
+}
+
+// BuildList folds infos, which must already be ordered by GroupSubagents.
+//
+// A parent's agents are left out of Rows unless expanded names the parent or
+// collapse is false. An agent whose parent is not in infos is not nested under
+// anything: it is a row and counts as a session, exactly as IsNestedUnder has
+// it. Ids in expanded that match nothing are ignored, because the set outlives
+// the sessions it names.
+func BuildList(infos []SessionInfo, expanded map[string]bool, collapse bool) ListView {
+	view := ListView{
+		Rows: make([]SessionInfo, 0, len(infos)),
+		Runs: make(map[string]RunSummary),
+	}
+
+	present := make(map[string]bool, len(infos))
+	for _, s := range infos {
+		present[s.ID] = true
+	}
+	nested := func(s SessionInfo) bool {
+		return s.IsAgent && s.ParentSessionID != "" && present[s.ParentSessionID]
+	}
+
+	add := func(run RunSummary, s SessionInfo) RunSummary {
+		run.Tokens += s.TotalTokens()
+		run.CostUSD += s.CostUSD
+		run.ToolCalls += s.ToolCallCount
+		run.Edits += len(s.FilesWritten) + len(s.FilesCreated)
+		run.LinesAdded += s.LinesAdded
+		run.LinesRemoved += s.LinesRemoved
+		if s.LastUpdate.After(run.LastUpdate) {
+			run.LastUpdate = s.LastUpdate
+		}
+		return run
+	}
+
+	// The parent's own numbers go in when its first agent is met, so a session
+	// with no agents never gets a run at all.
+	own := make(map[string]SessionInfo, len(infos))
+	for _, s := range infos {
+		if !nested(s) {
+			own[s.ID] = s
+		}
+	}
+
+	for _, s := range infos {
+		if !nested(s) {
+			view.Sessions++
+			view.Rows = append(view.Rows, s)
+			continue
+		}
+
+		view.Agents++
+		parent := s.ParentSessionID
+		run, ok := view.Runs[parent]
+		if !ok {
+			run = add(RunSummary{Collapsed: collapse && !expanded[parent]}, own[parent])
+		}
+		run.Agents++
+		view.Runs[parent] = add(run, s)
+
+		if !run.Collapsed {
+			view.Rows = append(view.Rows, s)
+		}
+	}
+	return view
 }

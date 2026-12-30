@@ -142,3 +142,136 @@ func TestRunGroupOfAnUnknownID(t *testing.T) {
 		t.Errorf("RunGroup of an unknown id = %v, want nil", got)
 	}
 }
+
+// foldFixture is a list as GroupSubagents leaves it: a parent with two agents,
+// a session with none, and an agent whose parent is not in the list.
+func foldFixture() []SessionInfo {
+	return []SessionInfo{
+		{ID: "p", CostUSD: 2, ToolCallCount: 10, InputTokens: 100, LinesAdded: 5, LinesRemoved: 1,
+			FilesWritten: []string{"a.go"}, LastUpdate: at(1)},
+		{ID: "a1", IsAgent: true, ParentSessionID: "p", CostUSD: 3, ToolCallCount: 4, InputTokens: 20,
+			LinesAdded: 7, LinesRemoved: 2, FilesWritten: []string{"b.go"}, FilesCreated: []string{"c.go"},
+			LastUpdate: at(5)},
+		{ID: "a2", IsAgent: true, ParentSessionID: "p", CostUSD: 4, ToolCallCount: 1, TokensTotal: 3,
+			LastUpdate: at(3)},
+		{ID: "s", CostUSD: 1, LastUpdate: at(0)},
+		{ID: "o", IsAgent: true, ParentSessionID: "gone", CostUSD: 8, LastUpdate: at(0)},
+	}
+}
+
+// One row per real session is the default: a parent stands for its whole run,
+// so what the run cost has to travel with it rather than vanish with the rows.
+func TestBuildListCollapsesByDefault(t *testing.T) {
+	v := BuildList(foldFixture(), nil, true)
+
+	eq(t, ids(v.Rows), "p", "s", "o")
+	run, ok := v.Runs["p"]
+	if !ok {
+		t.Fatalf("no run recorded for the parent: %v", v.Runs)
+	}
+	if run.Agents != 2 || !run.Collapsed {
+		t.Fatalf("run = %+v, want 2 agents, collapsed", run)
+	}
+	if run.CostUSD != 9 {
+		t.Fatalf("run cost = %v, want 9", run.CostUSD)
+	}
+	if !run.LastUpdate.Equal(at(5)) {
+		t.Fatalf("run last update = %v, want the newest agent's %v", run.LastUpdate, at(5))
+	}
+	if v.Sessions != 3 || v.Agents != 2 {
+		t.Fatalf("counts = %d sessions, %d agents, want 3 and 2", v.Sessions, v.Agents)
+	}
+}
+
+func TestBuildListExpandsOneParent(t *testing.T) {
+	v := BuildList(foldFixture(), map[string]bool{"p": true}, true)
+
+	eq(t, ids(v.Rows), "p", "a1", "a2", "s", "o")
+	run, ok := v.Runs["p"]
+	if !ok {
+		t.Fatal("no run recorded for the parent")
+	}
+	if run.Collapsed {
+		t.Fatal("an expanded parent is reported as collapsed")
+	}
+	if run.Agents != 2 || run.CostUSD != 9 {
+		t.Fatalf("run = %+v: expanding must not change the totals", run)
+	}
+	if v.Sessions != 3 || v.Agents != 2 {
+		t.Fatalf("counts = %d sessions, %d agents, want 3 and 2", v.Sessions, v.Agents)
+	}
+}
+
+// A search has to show the agent that matched, not the parent it hides behind.
+func TestBuildListWithoutCollapseShowsEverything(t *testing.T) {
+	v := BuildList(foldFixture(), nil, false)
+
+	eq(t, ids(v.Rows), "p", "a1", "a2", "s", "o")
+	run, ok := v.Runs["p"]
+	if !ok {
+		t.Fatal("no run recorded for the parent")
+	}
+	if run.Collapsed {
+		t.Fatal("nothing is collapsed when collapsing is off")
+	}
+}
+
+func TestBuildListKeepsOrphansAsRows(t *testing.T) {
+	v := BuildList(foldFixture(), nil, true)
+
+	found := false
+	for _, r := range v.Rows {
+		if r.ID == "o" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the orphan is not a row: %v", ids(v.Rows))
+	}
+	if _, ok := v.Runs["gone"]; ok {
+		t.Fatal("a run was recorded for a parent that is not in the list")
+	}
+	if _, ok := v.Runs["o"]; ok {
+		t.Fatal("an orphan with no agents of its own has a run")
+	}
+}
+
+func TestBuildListSumsEveryTotal(t *testing.T) {
+	v := BuildList(foldFixture(), nil, true)
+	run, ok := v.Runs["p"]
+	if !ok {
+		t.Fatal("no run recorded for the parent")
+	}
+
+	if run.Tokens != 123 {
+		t.Errorf("tokens = %d, want 100+20+3", run.Tokens)
+	}
+	if run.ToolCalls != 15 {
+		t.Errorf("tool calls = %d, want 10+4+1", run.ToolCalls)
+	}
+	if run.Edits != 3 {
+		t.Errorf("edits = %d, want 1+2+0", run.Edits)
+	}
+	if run.LinesAdded != 12 || run.LinesRemoved != 3 {
+		t.Errorf("lines = +%d -%d, want +12 -3", run.LinesAdded, run.LinesRemoved)
+	}
+}
+
+// The expanded set outlives the sessions it names: a deleted parent's id is
+// still in it, and must not change what anything else does.
+func TestBuildListIgnoresStaleExpandedIDs(t *testing.T) {
+	v := BuildList(foldFixture(), map[string]bool{"nope": true}, true)
+
+	eq(t, ids(v.Rows), "p", "s", "o")
+	if run, ok := v.Runs["p"]; !ok || !run.Collapsed {
+		t.Fatalf("run = %+v, %v: a stale id opened a group", run, ok)
+	}
+}
+
+func TestBuildListOfNothing(t *testing.T) {
+	v := BuildList(nil, nil, true)
+
+	if len(v.Rows) != 0 || v.Sessions != 0 || v.Agents != 0 || len(v.Runs) != 0 {
+		t.Fatalf("an empty list built %+v", v)
+	}
+}

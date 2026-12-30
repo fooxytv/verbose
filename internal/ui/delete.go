@@ -27,7 +27,11 @@ func deleteSessionCmd(store *session.Store, id string) tea.Cmd {
 // deletePrompt is the confirmation bar shown in place of the help line. It
 // states plainly whether the deletion can be undone, because that differs by
 // source and is the whole reason to stop and ask.
-func deletePrompt(info session.SessionInfo) string {
+//
+// agents is how many agents the session spawned. Their transcripts are their
+// own files and are not removed with it, which a folded row — one line
+// showing the whole run's cost — gives no reason to expect.
+func deletePrompt(info session.SessionInfo, agents int) string {
 	label := shortSessionID(info.ID)
 	if info.ProjectName != "" {
 		label += " · " + info.ProjectName
@@ -38,6 +42,12 @@ func deletePrompt(info session.SessionInfo) string {
 		consequence = deleteWarnStyle.Render(" permanent — OpenCode has no trash ")
 	} else {
 		consequence = mutedStyle.Render(" moves to Trash ")
+	}
+	switch {
+	case agents == 1:
+		consequence += deleteWarnStyle.Render(" its 1 agent stays, as a row of its own ") + " "
+	case agents > 1:
+		consequence += deleteWarnStyle.Render(fmt.Sprintf(" its %d agents stay, as rows of their own ", agents)) + " "
 	}
 
 	return deletePromptStyle.Render(" delete ") + " " +

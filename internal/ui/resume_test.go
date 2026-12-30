@@ -102,7 +102,7 @@ func TestProjectViewShowsItsSources(t *testing.T) {
 		TotalTokensReported: 4321,
 	}
 
-	out := stripAnsi(renderProjectView(proj, 0, 0, 120, 40))
+	out := stripAnsi(renderProjectView(proj, session.BuildList(proj.Sessions, nil, true), 0, 0, 120, 40))
 
 	// The header row specifically. Looking anywhere in the view passes on the
 	// Sources line alone, which is how the first version of this test missed
@@ -340,7 +340,7 @@ func TestListSearchRowSaysWhatMatched(t *testing.T) {
 	m.listQuery = "backoff"
 	m.refreshSessions()
 
-	out := stripAnsi(renderSessionsList(m.sessions, m.listMatches, m.listQuery, 0, 160, 40))
+	out := stripAnsi(renderSessionsList(m.listView, m.listMatches, m.listQuery, 0, 160, 40))
 	if !strings.Contains(out, "prompt:") {
 		t.Errorf("a session that matched on its prompt does not say so:\n%s", out)
 	}
