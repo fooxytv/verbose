@@ -286,8 +286,43 @@ unrelated work. `GroupSubagents` then pulls each subagent under its parent.
 - **Measure alignment in runes.** `●` is three bytes and `└─` is six, so
   `strings.Index` reports a shift the terminal never draws — the same
   byte-versus-rune trap that cut rows short before `truncateRunes`.
-- **Totals stay per row.** A parent is not the sum of its children; the project
-  view sums the column and would double-count.
+- **Totals stay per row in the data.** A `SessionInfo` is never the sum of its
+  children; the project stats sum every session and would double-count. Only a
+  FOLDED row draws run totals, and those come from `RunSummary`, not the info.
+
+### Folding a session's agents
+
+`BuildList` in `pkg/session/group.go`, `internal/ui/fold.go`, `z` and `Z`.
+Grouping alone stopped working at scale: one session that ran 186 agents was
+four screens of rows saying the same project, with the parent scrolled away and
+a header reading "Sessions (218)" on a machine with eleven.
+
+- **Folded is the default**, and a folded parent shows the RUN's totals. The
+  agents of that session cost $576 against the parent's own $262, so the
+  parent's figure alone hid two thirds of it. Open, every row shows its own.
+- **AGO is the exception: always the row's own.** The list is sorted by each
+  session's own last update, so a folded row showing its newest agent's "10s"
+  sat beneath rows reading "5m" and the list looked unsorted.
+- **`d` on a folded row removes one transcript**, not the run the row shows, so
+  the prompt says how many agents stay behind as rows of their own.
+- **`m.sessions` is the visible rows.** The cursor indexes what is on screen,
+  so no existing key handler had to learn about folding. The project view does
+  the same by replacing `proj.Sessions` in `setProject`.
+- **Space is already `enter`** in this list, which is why the key is `z`.
+- **`z` on an agent closes its group** and goes to the parent, rather than
+  toggling: the parent may be screens above.
+- **The cursor follows its session, not its index**, when a group closes above
+  it — and goes to the parent when the row it was on is one that closed.
+- **A search folds nothing.** A hit inside an agent must not hide behind its
+  parent, so `BuildList` is called with `collapse` false while a query is set.
+- **`Z` only touches the runs in the view it is pressed in.** The project view
+  cannot see other projects' groups and must not close them.
+- **`+` and `-` are ASCII on purpose**: `▸` is already the cursor.
+- **The count sits inside the label column**, right-aligned, so no column after
+  it moves; when the column is too narrow for both, the count wins.
+- **An agent row leaves PROJECT blank.** The parent above says it.
+- The expanded set is in memory only and outlives the sessions it names;
+  `BuildList` ignores ids that match nothing.
 
 ### Switching between a parent and its agents
 

@@ -30,7 +30,11 @@ func projectSourceLine(proj *session.ProjectInfo) string {
 }
 
 // renderProjectView renders the project-level view with memory, stats, and session list.
-func renderProjectView(proj *session.ProjectInfo, scroll, cursor, width, height int) string {
+//
+// view is the project's sessions folded, the way the sessions list folds them:
+// proj.Sessions is its rows, and its counts are what "Sessions" means here.
+func renderProjectView(proj *session.ProjectInfo, view session.ListView,
+	scroll, cursor, width, height int) string {
 	var lines []string
 
 	// Header. The markers say which tools worked here, because a project is a
@@ -50,7 +54,13 @@ func renderProjectView(proj *session.ProjectInfo, scroll, cursor, width, height 
 
 	// Stats section
 	lines = append(lines, sectionHeader("Stats"))
-	lines = append(lines, fieldLine("Sessions", fmt.Sprintf("%d", proj.TotalSessions)))
+	// Sessions, not transcripts: an agent's file is part of the session that
+	// spawned it, and counting it made one session with 186 agents read as 187.
+	sessionCount := fmt.Sprintf("%d", view.Sessions)
+	if n := agentCount(view.Agents); n != "" {
+		sessionCount += "  " + mutedStyle.Render(n)
+	}
+	lines = append(lines, fieldLine("Sessions", sessionCount))
 	if s := projectSourceLine(proj); s != "" {
 		lines = append(lines, fieldLine("Sources", s))
 	}
@@ -141,11 +151,15 @@ func renderProjectView(proj *session.ProjectInfo, scroll, cursor, width, height 
 
 	// Sessions list
 	lines = append(lines, mutedStyle.Render(strings.Repeat("─", min(width, 100))))
-	lines = append(lines, sectionHeader(fmt.Sprintf("Sessions (%d)", len(proj.Sessions))))
+	listHeader := sectionHeader(fmt.Sprintf("Sessions (%d)", view.Sessions))
+	if n := agentCount(view.Agents); n != "" {
+		listHeader += "  " + mutedStyle.Render(n)
+	}
+	lines = append(lines, listHeader)
 	lines = append(lines, "")
 
-	for i, s := range proj.Sessions {
-		line := formatSessionLine(s, width-4, nestConnector(proj.Sessions, i))
+	for i, s := range view.Rows {
+		line := formatSessionRow(s, width-4, decorFor(view, i))
 		if i == cursor {
 			lines = append(lines, selectedStyle.Render("▸ "+line))
 		} else {

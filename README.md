@@ -66,9 +66,10 @@ Implementation notes — the things that cost a bug to learn — are in
 
 **Every session across every project**, by what it is about rather than by id,
 whichever agent wrote it: `●` Claude Code, `✦` Codex, `◈` OpenCode, `▪`
-Copilot, `▴` pi, and `◦` a subagent run. A subagent sits **under the session that
-spawned it**, joined by `├─` and `└─`, so one piece of work reads as one block
-instead of rows scattered by timestamp.
+Copilot, `▴` pi, and `◦` a subagent run. A session's subagents are **folded
+behind its row**: `+●` and a count (`◦ 186`) say they are there, `z` opens them
+under the session that spawned them, joined by `├─` and `└─`, and `Z` opens or
+closes every session's at once. The header counts sessions and agents apart.
 
 ![sessions](docs/img/sessions.png)
 
@@ -147,9 +148,9 @@ document out, and the tree beside it counts the file as new.
 
 ![codex](docs/img/codex.png)
 
-Each row keeps its **own** cost, tokens and churn — a parent is not a total of
-its children. Summing the column still counts every run exactly once, which is
-what the project view relies on.
+A folded session shows the **whole run's** cost, tokens and churn — its own plus
+its agents', which can be most of the bill. Opened, each row shows its **own**,
+so summing the column counts every run exactly once.
 
 A subagent whose parent is not in the list — filtered to another project, or
 its transcript deleted — stays where it is rather than being hidden, because it

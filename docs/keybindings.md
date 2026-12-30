@@ -13,6 +13,8 @@ Every key, by view. The footer shows the ones that fit; this is the whole list.
 | `G` / `End` | Jump to bottom |
 | `PgUp` / `PgDn` | Page up / down |
 | `/` | Search **every** session — prompts, replies, files and commands, not just titles |
+| `z` | Open or close the agents under this session (sessions list and project view) |
+| `Z` | Open or close every session's agents |
 | `d` | Delete session (asks to confirm) |
 | `s` | Toggle session summary |
 | `R` | Replay the session step by step, from wherever the cursor is |

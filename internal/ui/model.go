@@ -188,6 +188,14 @@ type Model struct {
 	listMatches map[string]session.Match
 	searchDraft string // query being typed, committed on enter
 
+	// A session's agents are folded behind its row. expanded names the parents
+	// whose agents are showing, and is shared by the sessions list and the
+	// project view. listView is the list as folded; sessions is its rows, so
+	// the cursor indexes what is on screen.
+	expanded    map[string]bool
+	listView    session.ListView
+	projectView session.ListView // the project view's list, folded the same way
+
 	version string
 }
 
@@ -298,8 +306,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err == nil && m.selectedProject != nil {
 			// Rebuild the project view so its session list drops the deleted row.
 			if proj := m.store.GetProjectInfo(m.selectedProject.ProjectDir); proj != nil {
-				m.selectedProject = proj
-				m.projectCursor = min(m.projectCursor, max(0, len(proj.Sessions)-1))
+				m.setProject(proj)
 			}
 		}
 		m.refreshSessions()
@@ -371,7 +378,7 @@ func (m Model) View() string {
 
 	switch m.mode {
 	case viewSessions:
-		content = renderSessionsList(m.sessions, m.listMatches, m.listQuery,
+		content = renderSessionsList(m.listView, m.listMatches, m.listQuery,
 			m.cursor, m.width, m.height)
 		if m.searchTyping {
 			help = searchPromptStyle.Render(" search all sessions ") + " " + m.searchDraft +
@@ -383,6 +390,7 @@ func (m Model) View() string {
 		helpKeys = []helpKey{
 			{"↑/↓", "move"},
 			{"enter", "open"},
+			{"z", "agents"},
 			{"/", "search all"},
 			{"R", "replay"},
 			{"T", "tree"},
@@ -579,11 +587,13 @@ func (m Model) View() string {
 
 	case viewProject:
 		if m.selectedProject != nil {
-			content = renderProjectView(m.selectedProject, m.projectScroll, m.projectCursor, m.width, m.height)
+			content = renderProjectView(m.selectedProject, m.projectView,
+				m.projectScroll, m.projectCursor, m.width, m.height)
 		}
 		helpKeys = []helpKey{
 			{"↑/↓", "scroll"},
 			{"tab", "select session"},
+			{"z", "agents"},
 			{"enter", "open"},
 			{"c", "continue"},
 			{"n", "new"},
@@ -603,7 +613,7 @@ func (m Model) View() string {
 
 	switch {
 	case m.confirmDelete != nil:
-		help = deletePrompt(*m.confirmDelete)
+		help = deletePrompt(*m.confirmDelete, m.agentsUnder(m.confirmDelete.ID))
 	case m.launchOpen && m.statusMsg == "":
 		help = searchPromptStyle.Render(" new agent ") + " " +
 			mutedStyle.Render("tab/↑↓ field · ←/→ change · enter start · esc cancel")
@@ -1040,7 +1050,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				info := m.sessions[m.cursor]
 				proj := m.store.GetProjectInfo(info.ProjectDir)
 				if proj != nil {
-					m.selectedProject = proj
+					m.setProject(proj)
 					m.projectScroll = 0
 					m.projectCursor = 0
 					m.mode = viewProject
@@ -1050,7 +1060,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if m.selectedSession != nil {
 				proj := m.store.GetProjectInfo(m.selectedSession.Info.ProjectDir)
 				if proj != nil {
-					m.selectedProject = proj
+					m.setProject(proj)
 					m.projectScroll = 0
 					m.projectCursor = 0
 					m.mode = viewProject
@@ -1223,6 +1233,16 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "r":
 		m.refreshSessions()
 
+	case "z", "Z":
+		// Open or close the agents under a session: z the one under the
+		// cursor, Z all of them.
+		switch m.mode {
+		case viewSessions:
+			m.foldSessions(key == "Z")
+		case viewProject:
+			m.foldProject(key == "Z")
+		}
+
 	case "tab":
 		switch m.mode {
 		case viewProject:
@@ -1391,7 +1411,10 @@ func (m *Model) refreshSessions() {
 		sessions = filtered
 	}
 
-	m.sessions = sessions
+	// A search shows every match as its own row: a hit inside an agent must
+	// not sit hidden behind a folded parent.
+	m.listView = session.BuildList(sessions, m.expanded, m.listQuery == "")
+	m.sessions = m.listView.Rows
 	if m.cursor >= len(m.sessions) {
 		m.cursor = max(0, len(m.sessions)-1)
 	}

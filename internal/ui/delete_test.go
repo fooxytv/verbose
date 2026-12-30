@@ -390,9 +390,11 @@ func TestNestedRowKeepsEveryColumnAligned(t *testing.T) {
 			// so a byte comparison reports a shift that the terminal never
 			// draws. This is the same byte-versus-rune trap that cut rows
 			// short before truncateRunes existed.
-			if a, b := runeIndex(plain, "notification"), runeIndex(nested, "notification"); a != b {
-				t.Errorf("width %d, connector %q: project starts at column %d nested vs %d plain\n plain : %q\n nested: %q",
-					width, connector, b, a, plain, nested)
+			// A nested row leaves the project to its parent's row above; the
+			// column is blank, not gone, which the label's position proves.
+			if strings.Contains(nested, "notification") {
+				t.Errorf("width %d, connector %q: nested row repeats the project\n plain : %q\n nested: %q",
+					width, connector, plain, nested)
 			}
 			if a, b := runeIndex(plain, "Review"), runeIndex(nested, "Review"); a != b {
 				t.Errorf("width %d, connector %q: label starts at column %d nested vs %d plain",

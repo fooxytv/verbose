@@ -12,12 +12,20 @@ import (
 //
 // matches is empty unless a search is narrowing the list, in which case it
 // says why each row survived — keyed by session id.
-func renderSessionsList(sessions []session.SessionInfo, matches map[string]session.Match,
+//
+// view is the list already folded: a session's agents are rows only where its
+// group is open, so the cursor and the scroll both count what is on screen.
+func renderSessionsList(view session.ListView, matches map[string]session.Match,
 	query string, cursor int, width, height int) string {
 	var b strings.Builder
+	sessions := view.Rows
 
-	// Header
-	header := headerStyle.Render(fmt.Sprintf(" verbose — Sessions (%d)", len(sessions)))
+	// Header. Agents are counted apart: one session that ran 186 of them made
+	// this read "Sessions (218)" on a machine with eleven.
+	header := headerStyle.Render(fmt.Sprintf(" verbose — Sessions (%d)", view.Sessions))
+	if n := agentCount(view.Agents); n != "" {
+		header += "  " + mutedStyle.Render(n)
+	}
 	if query != "" {
 		header += "  " + searchPromptStyle.Render(" "+truncateRunes(query, 24)+" ") +
 			mutedStyle.Render("  esc to clear")
@@ -66,7 +74,14 @@ func renderSessionsList(sessions []session.SessionInfo, matches map[string]sessi
 		if mt, ok := matches[s.ID]; ok && mt.Kind != "" && mt.Kind != "title" {
 			s.Title = mt.Kind + ": " + mt.Snippet
 		}
-		line := formatSessionLine(s, width, nestConnector(sessions, i))
+		d := decorFor(view, i)
+		if query != "" {
+			// A search folds nothing and z does nothing in one, so a result
+			// carries no fold marker — and no count, which would be of the
+			// agents that matched rather than of the agents it has.
+			d.run = nil
+		}
+		line := formatSessionRow(s, width, d)
 
 		if i == cursor {
 			b.WriteString(selectedStyle.Render("▸ " + line))
@@ -96,6 +111,37 @@ func nestConnector(sessions []session.SessionInfo, i int) string {
 		return "└─"
 	}
 	return "├─"
+}
+
+// rowDecor is what a row shows beyond its own SessionInfo.
+type rowDecor struct {
+	connector string              // "├─", "└─" or ""
+	run       *session.RunSummary // set on a parent that has agents
+}
+
+// decorFor is the decoration for view.Rows[i]: a child's connector, or the run
+// a parent heads.
+func decorFor(view session.ListView, i int) rowDecor {
+	d := rowDecor{connector: nestConnector(view.Rows, i)}
+	if d.connector == "" {
+		if run, ok := view.Runs[view.Rows[i].ID]; ok {
+			d.run = &run
+		}
+	}
+	return d
+}
+
+// agentCount is the header's note of how many agents the list holds, or "" for
+// none. It is one function because the sessions list and the project view have
+// to say it the same way.
+func agentCount(n int) string {
+	switch {
+	case n <= 0:
+		return ""
+	case n == 1:
+		return "◦ 1 agent"
+	}
+	return fmt.Sprintf("◦ %d agents", n)
 }
 
 // sourceMarker is the one-column glyph for a source. Every glyph is width 1;
@@ -136,8 +182,19 @@ func sourceMarker(source string) string {
 // the key — but a machine running one agent would get a legend that says only
 // what every row already says.
 func sourceLegend(sessions []session.SessionInfo) string {
+	// Sessions, like the header beside it: an agent open under its parent is
+	// part of that session, and counting its row made opening one group turn
+	// "claude 10" into "claude 196".
+	present := make(map[string]bool, len(sessions))
+	for _, s := range sessions {
+		present[s.ID] = true
+	}
+
 	counts := map[string]int{}
 	for _, s := range sessions {
+		if s.IsAgent && s.ParentSessionID != "" && present[s.ParentSessionID] {
+			continue
+		}
 		src := s.Source
 		if src == "" {
 			src = "claude"
@@ -158,7 +215,13 @@ func sourceLegend(sessions []session.SessionInfo) string {
 	return mutedStyle.Render(strings.Join(parts, "  "))
 }
 
+// formatSessionLine draws a row that heads no run: a session with no agents,
+// or an agent under its parent.
 func formatSessionLine(s session.SessionInfo, width int, connector string) string {
+	return formatSessionRow(s, width, rowDecor{connector: connector})
+}
+
+func formatSessionRow(s session.SessionInfo, width int, d rowDecor) string {
 	status := sourceMarker(s.Source)
 	if s.Source == "" || s.Source == "claude" {
 		if s.IsAgent {
@@ -170,12 +233,38 @@ func formatSessionLine(s session.SessionInfo, width int, connector string) strin
 	// row. The column is four wide and a marker is one, so "└─◦" fits without
 	// moving anything to its right — every other column stays aligned, and the
 	// row cannot grow past the width the caller allowed for it.
-	status = connector + status
+	status = d.connector + status
+
+	// What the row counts. A folded parent stands for its whole run, and the
+	// agents can cost more than the session that spawned them, so its figures
+	// are the run's. Open, every row — the parent included — shows its own.
+	//
+	// AGO is the exception and is always the row's own: the list is sorted by
+	// each session's own last update, so a folded row showing its newest
+	// agent's "10s" sat beneath rows reading "5m".
+	totalTokens := s.TotalTokens()
+	cost := s.CostUSD
+	tools := s.ToolCallCount
+	edits := len(s.FilesWritten) + len(s.FilesCreated)
+	added, removed := s.LinesAdded, s.LinesRemoved
+	if d.run != nil {
+		// + and - share the status column with the marker, for the reason the
+		// connector does. ASCII, because ▸ is already the cursor.
+		if d.run.Collapsed {
+			status = "+" + status
+			totalTokens = d.run.Tokens
+			cost = d.run.CostUSD
+			tools = d.run.ToolCalls
+			edits = d.run.Edits
+			added, removed = d.run.LinesAdded, d.run.LinesRemoved
+		} else {
+			status = "-" + status
+		}
+	}
 
 	ago := timeAgo(s.LastUpdate)
-	totalTokens := s.TotalTokens()
 	tokenStr := formatTokens(totalTokens)
-	costStr := fmt.Sprintf("$%.4f", s.CostUSD)
+	costStr := fmt.Sprintf("$%.4f", cost)
 
 	// The ID is not worth a column: Claude's are random UUIDs and OpenCode's
 	// share a long prefix, so a truncated one identified nothing. Show what the
@@ -185,21 +274,41 @@ func formatSessionLine(s session.SessionInfo, width int, connector string) strin
 		label = s.ID
 	}
 	labelWidth := sessionLabelWidth(width)
-	label = truncate(label, labelWidth)
+	if d.run != nil {
+		// The agent count sits at the right end of the label column, inside
+		// it, so no column after it moves. When the column cannot hold both,
+		// the count wins: the title is one of many, the count is why the row
+		// is different.
+		count := fmt.Sprintf("◦ %d", d.run.Agents)
+		room := labelWidth - len([]rune(count)) - 1
+		if room > 0 {
+			label = fmt.Sprintf("%-*s %s", room, truncate(label, room), count)
+		} else {
+			label = truncateRunes(count, labelWidth)
+		}
+	} else {
+		label = truncate(label, labelWidth)
+	}
 
+	// An agent under its parent leaves the project to the row above. Repeated
+	// on every child it was 186 rows of the same name, which is what made a
+	// nested list read as a flat one.
 	project := s.ProjectName
+	if d.connector != "" {
+		project = ""
+	}
 	if len(project) > 18 {
 		project = truncateRunes(project, 15) + "..."
 	}
 
-	toolStr := fmt.Sprintf("%d", s.ToolCallCount)
-	editStr := fmt.Sprintf("%d", len(s.FilesWritten)+len(s.FilesCreated))
+	toolStr := fmt.Sprintf("%d", tools)
+	editStr := fmt.Sprintf("%d", edits)
 
 	churnStr := mutedStyle.Render(fmt.Sprintf("%11s", "—"))
-	if s.LinesAdded > 0 || s.LinesRemoved > 0 {
+	if added > 0 || removed > 0 {
 		churnStr = fmt.Sprintf("%s %s",
-			diffAddStyle.Render(fmt.Sprintf("%+5d", s.LinesAdded)),
-			diffRemoveStyle.Render(fmt.Sprintf("%-5d", -s.LinesRemoved)))
+			diffAddStyle.Render(fmt.Sprintf("%+5d", added)),
+			diffRemoveStyle.Render(fmt.Sprintf("%-5d", -removed)))
 	}
 
 	// The caller indents each row by two columns.
