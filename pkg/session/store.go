@@ -560,9 +560,15 @@ func (s *Store) loadCodexDir(dir string) bool {
 	return true
 }
 
-// codexMtime is the newest modification time of a home's two databases. Either
-// one can be the one that moved: the metadata is written when a thread is
-// created or renamed, the history as it runs.
+// codexMtime is the newest modification time of a home's two databases and
+// their write-ahead logs. Either database can be the one that moved: the
+// metadata is written when a thread is created or renamed, the history as it
+// runs.
+//
+// The -wal files are where a running thread's writes actually land. A
+// database's own mtime only moves when SQLite checkpoints, which was minutes
+// apart on a real machine, so a poll of the databases alone showed a working
+// thread frozen at its last checkpoint.
 func codexMtime(dir string) (time.Time, bool) {
 	state, history, ok := CodexDBs(dir)
 	if !ok {
@@ -576,6 +582,10 @@ func codexMtime(dir string) (time.Time, bool) {
 		}
 		if info.ModTime().After(newest) {
 			newest = info.ModTime()
+		}
+		// No WAL is the ordinary state of a database nobody has open.
+		if wal, err := os.Stat(p + "-wal"); err == nil && wal.ModTime().After(newest) {
+			newest = wal.ModTime()
 		}
 	}
 	return newest, true
